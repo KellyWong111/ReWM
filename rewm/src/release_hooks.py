@@ -8,6 +8,7 @@ import lightning as pl
 import torch
 from budget_schedule import BudgetCosine
 from full_ablation import make_variant
+from moda_module import AttentionMode
 from utils import ModelObjectCallBack
 
 
@@ -49,6 +50,9 @@ def build_arm(model, arm, seed, output, anchor=None):
     if anchor is not None:
         # Object checkpoints are pickle: only load checkpoints you trust.
         checkpoint = torch.load(anchor, map_location="cpu", weights_only=False)
+        transformer = getattr(checkpoint.encoder, "transformer", None)
+        if hasattr(transformer, "check_attention_mode"):
+            transformer.check_attention_mode(AttentionMode.MODA)
         model.load_state_dict(checkpoint.state_dict(), strict=True)
     initial = tensor_hashes(model)
     multilevel = arm in ("serial_multilevel_mean", "serial_multilevel_concat")
@@ -59,9 +63,8 @@ def build_arm(model, arm, seed, output, anchor=None):
     elif arm == "serial_multilevel_concat":
         from multilevel_concat import MultiLevelConcatEncoder
         model.encoder = MultiLevelConcatEncoder(model.encoder, (3, 6, 9, 12))
-    flags = arm not in ("full_no_moda_qknorm", "serial_multilevel_mean", "serial_multilevel_concat")
-    assert model.encoder.transformer.use_moda == flags
-    assert all(block.attn.qk_norm == flags for block in model.encoder.transformer.layers)
+    mode = AttentionMode.VANILLA if multilevel or arm == "full_no_moda_qknorm" else AttentionMode.MODA
+    model.encoder.transformer.check_attention_mode(mode)
     actual = tensor_hashes(model)
     assert all(actual[k] == value for k, value in initial.items() if not k.startswith("encoder."))
     if arm == "full":
@@ -73,7 +76,9 @@ def build_arm(model, arm, seed, output, anchor=None):
             anchor_sha256=sha256(anchor) if anchor else None,
             encoder_class=type(model.encoder).__module__ + "." + type(model.encoder).__qualname__,
             encoder_parameters=sum(p.numel() for p in model.encoder.parameters()),
-            nonencoder_initialization_equal=True, moda_includes_qknorm=True, tensors=actual))
+            nonencoder_initialization_equal=True, moda_includes_qknorm=True,
+            attention_mode=mode.name, cross_depth=mode.history, qk_norm=mode.qk_norm,
+            tensors=actual))
     return model
 
 

@@ -6,6 +6,7 @@ import copy, math
 import torch
 from torch import nn
 from types import SimpleNamespace
+from moda_module import AttentionMode
 
 FULL_ARMS=(
     'full',
@@ -86,9 +87,24 @@ class AbsoluteFull(nn.Module):
         return SimpleNamespace(last_hidden_state=torch.cat((x[:,-1:],x[:,:-1]),dim=1))
 
 
+def make_component_control(anchor, *, history, qk_norm):
+    """Copy a Full encoder for a labelled diagnostic, keeping RoPE and all weights.
+
+    The two mixed settings isolate individual components. They are not Full
+    or vanilla training arms. Use a common initialization for training studies.
+    """
+    if type(history) is not bool or type(qk_norm) is not bool:
+        raise TypeError("history and qk_norm must be booleans")
+    anchor.transformer.check_attention_mode(AttentionMode.MODA)
+    base = copy.deepcopy(anchor)
+    base.transformer._set_attention_mode(AttentionMode((history, qk_norm)))
+    return base
+
+
 def make_variant(anchor,arm,seed=3072,std=.02):
-    assert arm in FULL_ARMS
-    assert all(b.attn.qk_norm for b in anchor.transformer.layers)
+    if arm not in FULL_ARMS:
+        raise ValueError(f"Unknown Full arm: {arm}")
+    anchor.transformer.check_attention_mode(AttentionMode.MODA)
     assert anchor.cls_token is not None
     base=copy.deepcopy(anchor)
     with torch.random.fork_rng(devices=[]):
@@ -105,7 +121,5 @@ def make_variant(anchor,arm,seed=3072,std=.02):
         elif arm=='full_abspos':
             base=AbsoluteFull(base,std)
         elif arm=='full_no_moda_qknorm':
-            base.transformer.use_moda=False
-            for b in base.transformer.layers:
-                b.attn.qk_norm=False
+            base.transformer._set_attention_mode(AttentionMode.VANILLA)
     return base

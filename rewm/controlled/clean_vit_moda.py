@@ -110,7 +110,7 @@ class CleanViTMoDAEncoder(nn.Module):
             use_mask_token=False,
         )
         self.config = self.vit.config
-        self.use_moda = bool(use_moda)
+        self._use_moda = bool(use_moda)
         self.strict_moda_kernel = bool(strict_moda_kernel)
         self._moda_kernel = _load_moda_kernel() if self.use_moda else None
         if self.use_moda and self.strict_moda_kernel and self._moda_kernel is None:
@@ -120,6 +120,12 @@ class CleanViTMoDAEncoder(nn.Module):
 
         if float(self.config.attention_probs_dropout_prob) != 0.0:
             raise ValueError("Clean MoDA requires zero ViT attention dropout")
+
+    @property
+    def use_moda(self):
+        if "_use_moda" not in self.__dict__:
+            return self.__dict__["use_moda"]  # earlier object checkpoints
+        return self._use_moda
 
     @property
     def _layers(self):

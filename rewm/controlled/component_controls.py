@@ -14,10 +14,12 @@ ARMS=['combo_base','combo_qrm']
 
 class ComboEncoder(CleanViTMoDAEncoder):
     def __init__(self,arm,**kwargs):
-        super().__init__(use_moda=False,**kwargs)
-        self.arm=arm
-        self.use_moda=arm=='combo_qrm'
-        self.qk_rope=arm!='combo_base'
+        if arm not in ARMS:
+            raise ValueError(f"Unknown controlled arm: {arm}")
+        if {"use_moda", "qk_norm", "qk_rope"} & kwargs.keys():
+            raise ValueError("The controlled arm determines history, Q/K RMSNorm and RoPE")
+        super().__init__(use_moda=arm=='combo_qrm',**kwargs)
+        self._arm=arm
         self._moda_kernel=_load_moda_kernel()
         assert self._moda_kernel is not None
         self.q_norms=nn.ModuleList([RMSNorm(64,eps=1e-6) for _ in self._layers])
@@ -28,6 +30,23 @@ class ComboEncoder(CleanViTMoDAEncoder):
             m.requires_grad_(self.qk_rope)
         self.vit.embeddings.position_embeddings.requires_grad_(not self.qk_rope)
         self._last_k=None
+
+    @property
+    def arm(self):
+        if "_arm" not in self.__dict__:
+            return self.__dict__["arm"]
+        return self._arm
+
+    @property
+    def qk_rope(self):
+        # Keep old object checkpoints readable without rewriting their flags.
+        return self.__dict__.get("qk_rope", self.use_moda)
+
+    def check_arm(self, expected):
+        enabled = expected == "combo_qrm"
+        if (expected not in ARMS or self.arm != expected or
+                self.use_moda is not enabled or self.qk_rope is not enabled):
+            raise ValueError("Inconsistent controlled attention settings")
 
     def _attention(self,q,k,v,cached_k,cached_v,scale):
         if self.qk_rope:
@@ -43,6 +62,7 @@ class ComboEncoder(CleanViTMoDAEncoder):
         return super()._attention(q,k,v,cached_k,cached_v,scale)
 
     def forward(self,pixel_values,bool_masked_pos=None,interpolate_pos_encoding=True,**kwargs):
+        self.check_arm(self.arm)
         assert bool_masked_pos is None
         em=self.vit.embeddings
         if self.qk_rope:
@@ -73,8 +93,9 @@ def make_encoder(arm,**kwargs):
 
 
 def assert_arm(model,arm):
-    assert type(model) is ComboEncoder and model.arm==arm
-    assert model.use_moda==(arm=='combo_qrm') and model.qk_rope==(arm!='combo_base')
+    if type(model) is not ComboEncoder:
+        raise TypeError("A controlled comparison requires ComboEncoder")
+    model.check_arm(arm)
     assert model.config.intermediate_size==768
     assert isinstance(model.vit.layernorm,nn.LayerNorm)
     assert model._moda_kernel is not None and model._last_k is None

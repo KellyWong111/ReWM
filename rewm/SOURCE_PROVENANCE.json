@@ -60,18 +60,18 @@
       "source_group": "controlled_and_official_snapshot",
       "source_file": "clean_vit_moda.py",
       "source_sha256": "bf32b4e7fd2ea37f367f5fce13bac08f75bc7177cc20d029a0ac5107b3459e40",
-      "release_sha256": "36cebb0f9b98d90a6efb1494ebfe9c083967eec200d579a7bfb203e4e03c132d",
+      "release_sha256": "0b364c5751ff7508e2ae411b9ac7dc89028a0ac6b24c132ca8b2ed998ec36627",
       "relationship": "adapted",
-      "adaptation_note": "Release docstring and kernel-import error reporting (the import failure is carried into the 'unavailable' error); Triton path, reference attention and encoder forward are unchanged."
+      "adaptation_note": "Use a read-only flag with support for older object checkpoints. Preserve the reference ViT helper, Triton calls and encoder computation."
     },
     {
       "file": "controlled/component_controls.py",
       "source_group": "controlled_and_official_snapshot",
       "source_file": "historical_component_controls.py",
       "source_sha256": "4526b8f36fc950358d05cfc7701f8d1f66bb0ff193e9b8679915b374acc74c70",
-      "release_sha256": "52342a5af412c3407daeb01d9081bcca42e1382ac9f61a3d6988f7d4bb05489e",
+      "release_sha256": "96d228750d5bc99e714cda44d2aa9870f2de1bf2d5002cc89baea04b9628a90a",
       "relationship": "adapted",
-      "adaptation_note": "Only the two paper arms (combo_base, combo_qrm) are kept from the historical arm list; statements unpacked onto separate lines and an unused import removed; numerics unchanged."
+      "adaptation_note": "The controlled comparison derives Q/K RMSNorm and RoPE from the selected arm and rejects inconsistent settings. The two published arms and numerical operations are unchanged."
     },
     {
       "file": "controlled/official/LICENSE",
@@ -416,9 +416,9 @@
       "source_group": "selected_full_and_multilevel_snapshot",
       "source_file": "full_ablation.py",
       "source_sha256": "4b8082ae71515188ec88c4bf1e931e81082a71c991dc9adcfa506dd1702ea9de",
-      "release_sha256": "99642736d7acfc0e3cd78f8a8555ded711950327d41b358a52c3846ff5348042",
+      "release_sha256": "5dd6c63d447e6051b264f3cbfcc530cf0867e19fc39273a41a6f229f6fcedf55",
       "relationship": "adapted",
-      "adaptation_note": "Docstring and line formatting cleanup only; variant construction, seeds and initialization unchanged."
+      "adaptation_note": "Switch the complete paired comparison on a copy of the Full anchor. Keep RoPE. Independent component controls have distinct labels."
     },
     {
       "file": "src/jepa.py",
@@ -433,9 +433,9 @@
       "source_group": "selected_full_and_multilevel_snapshot",
       "source_file": "moda_module.py",
       "source_sha256": "c76364ec448930cc4c769cef625d707221e20839b58198d729b6224754fd9007",
-      "release_sha256": "606f9dd20241e44c5abb5158af41c429c3cd9a44d18257b1f238618d9572c83e",
+      "release_sha256": "93ee9a5e85ff6cb273af6fd3043b1ffb3595896e333ee803bb4bc5337a662a72",
       "relationship": "adapted",
-      "adaptation_note": "Encoder-only release: the autoregressive predictor class, its alias, a compatibility alias and the self-test block were removed and the module docstring rewritten; encoder classes, kernel path and numerics unchanged."
+      "adaptation_note": "ReWM visual encoder with explicit paired attention presets, labelled controls and legacy checkpoint support. Q/K RMSNorm precedes RoPE in Full. The Triton kernel and attention arithmetic are unchanged."
     },
     {
       "file": "src/module.py",

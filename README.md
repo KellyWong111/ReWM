@@ -17,11 +17,13 @@ predictive objective and the downstream interface stay unchanged.
 |---|---:|---:|---:|---:|---:|
 | ReWM, control success (%) | 100 | 100 | 100 | 99.0 | 100 |
 
-Peak control success of the reported Full ReWM run per task (one encoder seed; PushT is the mean of three rollout banks).
+Each peak is from one encoder seed. The PushT score averages three banks of
+100 rollouts for the same encoder and controller.
 
-- PushT reaches 95% success with 5x fewer processed training sequences than LeWM
-  under its official recipe.
-- Under one shared recipe and three paired seeds, adding cross-depth access (MoDA)
+- On PushT, the first evaluated checkpoint at or above 95% success used about
+  5x as many training sequences for official-recipe LeWM as for Full ReWM.
+  This ratio depends on the evaluation grid and measures sequence count.
+- Under one shared recipe and three paired seeds, adding the full MoDA module
   and RoPE to the official encoder raises Reacher success at eight encoder updates
   from 23.3% to 97.7%, and reaches 95% with 8x fewer updates on Reacher and TwoRoom.
 - On TwoRoom, the untrained ReWM encoder already supports 100% success, versus 27%
@@ -211,7 +213,7 @@ Pass one of these names to `scripts/train.py --arm`:
 | Arm | Change from Full |
 |---|---|
 | `full` | Complete ReWM |
-| `full_no_moda_qknorm` | Remove the complete MoDA module, including QKNorm |
+| `full_no_moda_qknorm` | Disable cross-depth K/V and Q/K RMSNorm together, retaining RoPE |
 | `full_abspos` | Replace RoPE with learned absolute positions |
 | `full_gelu_mlp` | Use a parameter-matched GELU FFN |
 | `full_layernorm` | Replace RMSNorm with bias-free LayerNorm |
@@ -240,9 +242,14 @@ The official and controlled experiments have separate recipes:
 | Official | Original LeWM | 3072 by default | 1 | 128 | 5e-5 | 100 epochs |
 | Controlled | Reference LeWM / LeWM+MoDA | 78101, 78102, 78103 | 8 | 896 | 2e-4 (`--lr 3.5e-4` in the tuned-learning-rate comparison) | 100 epochs |
 
-The controlled pair uses weight decay 1e-3 and 16 warmup updates. The insertion
-adds MoDA and RoPE to the standard LeWM block; it is a separate architecture
-from Full ReWM.
+The controlled pair uses weight decay 1e-3 and 16 warmup updates. Its
+`lewm_moda` arm adds cross-depth access, per-head Q/K RMSNorm and RoPE
+to the standard LeWM block. See [the comparison settings](rewm/docs/training_core.md).
+
+The tuned PushT comparison uses one bank of 100 rollouts (seed 42) for each
+encoder seed and checkpoint. The main PushT evaluator averages three banks.
+The `--lr` option changes the learning rate alone. Reproducing the tuned
+comparison also requires its optimizer, warmup and checkpoint schedule.
 
 Preview an official-recipe run stopped at update 512:
 

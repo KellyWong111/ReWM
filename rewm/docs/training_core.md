@@ -32,12 +32,28 @@ Only load model-object checkpoints from a trusted source: they use Python pickle
 | Arm | Change relative to Full |
 |---|---|
 | `full` | Complete ReWM |
-| `full_no_moda_qknorm` | Remove the complete MoDA module, including its QKNorm |
+| `full_no_moda_qknorm` | Disable cross-depth K/V and Q/K RMSNorm together, retaining RoPE |
 | `full_abspos` | Replace RoPE with learned absolute positions |
 | `full_gelu_mlp` | Replace SwiGLU with a parameter-matched GELU FFN |
 | `full_layernorm` | Replace block and terminal RMSNorm with bias-free LayerNorm |
 | `serial_multilevel_mean` | Whole MoDA module removed; mean normalized summary tokens from blocks 3/6/9/12 |
 | `serial_multilevel_concat` | Whole MoDA module removed; concatenate those tokens, then project 768 to 192 |
+
+ReWM applies per-head Q/K RMSNorm before RoPE in the Full MoDA module.
+The whole-module comparison changes history access and Q/K RMSNorm together.
+It measures their joint effect. In the separate controlled ViT comparison,
+the MoDA arm also changes the positional encoding.
+
+The Full encoder uses one preset for all layers. The optional `qk_norm` argument
+only checks compatibility with `use_moda`. Direct construction with
+`use_moda=False` now disables both operations. The original constructor
+defaulted to leaving Q/K RMSNorm enabled in that case. Use the named
+`full_no_moda_qknorm` arm to preserve the paired initialization and tensor layout.
+For independent controls, `full_ablation.make_component_control` copies a Full
+encoder and labels mixed settings as diagnostics. Inspect
+`encoder.transformer.attention_mode.name` and keep it with any exported weights.
+A bare PyTorch state dictionary does not store the attention mode.
+Run `python -B tests/test_attention_mode.py` from the `rewm` directory for CPU checks.
 
 The concatenation projection starts as four identity blocks scaled by 1/4 and adds 147,456 parameters.
 Full, the mean arm, and the parameter-matched GELU arm have 5,427,841 registered encoder parameters.

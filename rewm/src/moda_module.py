@@ -15,6 +15,7 @@ Depth cache layout follows the MoDA convention:
 import os
 import sys
 import math
+from enum import Enum
 from types import SimpleNamespace
 import torch
 import torch.nn as nn
@@ -98,8 +99,35 @@ except ImportError:
             return q, k
 
 
+class AttentionMode(Enum):
+    """(cross-depth K/V, per-head Q/K RMSNorm). RoPE is a separate operation."""
+
+    MODA = (True, True)
+    VANILLA = (False, False)
+    DIAGNOSTIC_HISTORY_ONLY = (True, False)
+    DIAGNOSTIC_QKNORM_ONLY = (False, True)
+
+    @property
+    def history(self):
+        return self.value[0]
+
+    @property
+    def qk_norm(self):
+        return self.value[1]
+
+    @classmethod
+    def paired(cls, use_moda, qk_norm=None):
+        # Old keyword arguments may confirm a preset but cannot override it.
+        if type(use_moda) is not bool:
+            raise TypeError("use_moda must be a boolean")
+        if qk_norm is not None and qk_norm is not use_moda:
+            raise ValueError("ReWM pairs use_moda and qk_norm. For independent "
+                             "diagnostics use full_ablation.make_component_control.")
+        return cls.MODA if use_moda else cls.VANILLA
+
+
 class MoDAAttention(nn.Module):
-    """MoDA attention with RoPE and optional QK RMSNorm."""
+    """The ReWM MoDA preset applies Q/K RMSNorm before RoPE."""
 
     def __init__(
         self,
@@ -107,12 +135,14 @@ class MoDAAttention(nn.Module):
         heads=8,
         dim_head=64,
         dropout=0.0,
-        qk_norm=True,
+        qk_norm=None,
         rope_theta=10000.0,
         qkv_bias=False,
         norm_eps=1e-6,
         chunk_visible=False,
         attention_scale_multiplier=1.0,
+        *,
+        use_moda=True,
     ):
         super().__init__()
         inner_dim = dim_head * heads
@@ -120,7 +150,7 @@ class MoDAAttention(nn.Module):
         self.dim_head = dim_head
         self.scale = dim_head ** -0.5
         self.dropout = dropout
-        self.qk_norm = qk_norm
+        self._attention_mode = AttentionMode.paired(use_moda, qk_norm)
         self.chunk_visible = bool(chunk_visible)
         self.attention_scale_multiplier = float(attention_scale_multiplier)
 
@@ -136,11 +166,18 @@ class MoDAAttention(nn.Module):
         self.o_proj = nn.Linear(inner_dim, dim, bias=False)
         self.out_dropout = nn.Dropout(dropout)
 
-        if qk_norm:
+        if self.qk_norm:
             self.q_norm = RMSNorm(dim_head, eps=norm_eps)
             self.k_norm = RMSNorm(dim_head, eps=norm_eps)
 
         self.rotary = RotaryEmbedding(dim=dim_head, base=rope_theta)
+
+    @property
+    def qk_norm(self):
+        # Pre-preset object checkpoints stored the flag directly.
+        if "_attention_mode" not in self.__dict__:
+            return self.__dict__["qk_norm"]
+        return self._attention_mode.qk_norm
 
     def forward(self, x, cached_k=None, cached_v=None):
         """
@@ -155,6 +192,11 @@ class MoDAAttention(nn.Module):
             cur_k: (B, T, H, dim_head)   — this layer's keys   (for cache)
             cur_v: (B, T, H, dim_head)   — this layer's values  (for cache)
         """
+        if (cached_k is None) != (cached_v is None):
+            raise ValueError("Cached keys and values must be provided together")
+        mode = getattr(self, "_attention_mode", None)
+        if cached_k is not None and mode is not None and not mode.history:
+            raise ValueError(f"{mode.name} does not accept historical keys and values")
         q = rearrange(self.q_proj(x), "b t (h d) -> b t h d", h=self.heads)
         k = rearrange(self.k_proj(x), "b t (h d) -> b t h d", h=self.heads)
         v = rearrange(self.v_proj(x), "b t (h d) -> b t h d", h=self.heads)
@@ -216,13 +258,15 @@ class MoDABlock(nn.Module):
         dim_head,
         mlp_dim=None,
         dropout=0.0,
-        qk_norm=True,
+        qk_norm=None,
         rope_theta=10000.0,
         qkv_bias=False,
         norm_eps=1e-6,
         hidden_ratio=4,
         chunk_visible=False,
         attention_scale_multiplier=1.0,
+        *,
+        use_moda=True,
     ):
         super().__init__()
         self.attn_norm = RMSNorm(dim, eps=norm_eps)
@@ -231,6 +275,7 @@ class MoDABlock(nn.Module):
             heads=heads,
             dim_head=dim_head,
             dropout=dropout,
+            use_moda=use_moda,
             qk_norm=qk_norm,
             rope_theta=rope_theta,
             qkv_bias=qkv_bias,
@@ -299,7 +344,7 @@ class MoDATransformer(nn.Module):
         dropout=0.0,
         use_moda=True,
         depth_start_layer=1,
-        qk_norm=True,
+        qk_norm=None,
         rope_theta=10000.0,
         activation_checkpointing=False,
         initializer_range=0.02,
@@ -313,7 +358,7 @@ class MoDATransformer(nn.Module):
         super().__init__()
         self.norm = RMSNorm(hidden_dim, eps=norm_eps)
         self.depth = depth
-        self.use_moda = use_moda
+        self._attention_mode = AttentionMode.paired(use_moda, qk_norm)
         self.depth_start_layer = depth_start_layer
         self.activation_checkpointing = activation_checkpointing
         self.initializer_range = initializer_range
@@ -347,7 +392,7 @@ class MoDATransformer(nn.Module):
                     dim_head,
                     mlp_dim,
                     dropout,
-                    qk_norm=qk_norm,
+                    use_moda=self.use_moda,
                     rope_theta=rope_theta,
                     qkv_bias=qkv_bias,
                     norm_eps=norm_eps,
@@ -360,6 +405,44 @@ class MoDATransformer(nn.Module):
         )
         self.apply(lambda module: _init_moda_module_weights(module, initializer_range))
         _rescale_prenorm_residual(self, depth=depth)
+
+    @property
+    def attention_mode(self):
+        return self._attention_mode
+
+    @property
+    def use_moda(self):
+        return self.attention_mode.history
+
+    def _set_attention_mode(self, mode):
+        """Switch a copied encoder as a unit without changing its tensor layout."""
+        if not isinstance(mode, AttentionMode):
+            raise TypeError("Expected an AttentionMode")
+        if mode.qk_norm and any(not hasattr(b.attn, "q_norm") or
+                                not hasattr(b.attn, "k_norm") for b in self.layers):
+            raise ValueError("Missing Q/K RMSNorm weights")
+        self._attention_mode = mode
+        for block in self.layers:
+            block.attn._attention_mode = mode
+
+    def __setstate__(self, state):
+        # Preserve both switches from old object checkpoints, including controls.
+        super().__setstate__(state)
+        if "_attention_mode" not in self.__dict__:
+            history = self.__dict__.pop("use_moda")
+            norms = {b.attn.qk_norm for b in self.layers}
+            if len(norms) != 1:
+                raise ValueError("Legacy checkpoint has inconsistent Q/K flags across layers")
+            self._set_attention_mode(AttentionMode((history, norms.pop())))
+
+    def check_attention_mode(self, expected=None):
+        mode = self.attention_mode
+        if expected is not None and mode is not expected:
+            raise ValueError(f"Expected {expected.name}, got {mode.name}")
+        if any(block.attn._attention_mode is not mode for block in self.layers):
+            raise ValueError("Attention mode differs across layers")
+        if mode.history and (len(self.layers) < 2 or self.depth_start_layer >= len(self.layers)):
+            raise ValueError("No layer can read the history in this configuration")
 
     def _build_depth_cache(self, k_cache, v_cache, T, layer_idx):
         """View cached K/V into MoDA format [B, T*L, H, D].
@@ -396,6 +479,7 @@ class MoDATransformer(nn.Module):
         return checkpoint(block, x, cached_k, cached_v, use_reentrant=False)
 
     def forward(self, x, c=None):
+        self.check_attention_mode()
         x = self.input_proj(x)
         if c is not None:
             c = self.cond_proj(c)
@@ -474,7 +558,7 @@ class MoDAVisualEncoder(nn.Module):
         in_chans=3,
         use_moda=True,
         depth_start_layer=1,
-        qk_norm=True,
+        qk_norm=None,
         rope_theta=10000.0,
         activation_checkpointing=False,
         initializer_range=0.02,
@@ -487,6 +571,7 @@ class MoDAVisualEncoder(nn.Module):
         use_cls_token=True,
     ):
         super().__init__()
+        AttentionMode.paired(use_moda, qk_norm)
         self.use_cls_token = bool(use_cls_token)
         self.patch_embed = PatchEmbed(
             img_size=img_size,

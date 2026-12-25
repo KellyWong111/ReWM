@@ -46,7 +46,9 @@ The controlled LeWM/LeWM+MoDA pair uses global batch 896, LR 2e-4, weight decay
 1e-3, 16 warmup updates and a 100-epoch scheduler horizon. The default seed is
 78101; repeated runs explicitly pass the corresponding paired seed. The tuned
 comparison in the paper appendix uses learning rate 3.5e-4 for both controlled
-arms on PushT and Cube (`--lr 3.5e-4`). Complete MoDA and RoPE are inserted
+arms on PushT and Cube. Passing `--lr 3.5e-4` alone retains the default
+optimizer settings, warmup and budget. The tuned runs use eight warmup
+updates and AdamW betas (0.9, 0.98). Complete MoDA and RoPE are inserted
 into the standard LeWM block. Full component arms and mean/concatenation
 readouts are defined in [experiment_map.md](experiment_map.md).
 
