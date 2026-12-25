@@ -2,7 +2,7 @@
 """Run GC-IDM evaluation for a frozen encoder.
 
 The launcher uses only the standard library, so --dry-run needs no training
-dependencies. Training and rollout stages use the original numerical code.
+dependencies. Use --validation-reduction legacy to replay paper controller selection.
 """
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ def bank_success_percent(work, task, bank):
     record = work / f"bank{bank}.json"
     if record.is_file():
         result = json.loads(record.read_text())
-        if task == "pusht":
+        if task == "pusht" and "metrics" in result:
             return float(result["metrics"]["success_rate"])
         if task == "puzzle3x3":
             return 100.0 * result["successes"] / result["num_eval"]
@@ -91,7 +91,11 @@ def bank_success_percent(work, task, bank):
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--task", choices=TASKS, required=True)
-    p.add_argument("--model-family", choices=("full", "controlled", "official"), default="full",
+    p.add_argument("--protocol", choices=("main", "table9"), default="main",
+                   help="Use the task defaults or replay the tuned Cube/PushT comparison.")
+    p.add_argument("--validation-reduction", choices=("sample", "legacy"),
+                   help="Pool action errors across samples (default) or replay historical batch means. Table 9 defaults to legacy.")
+    p.add_argument("--model-family", choices=("full", "controlled", "official"),
                    help="Choose the matching original module namespace for object checkpoints")
     p.add_argument("--checkpoint", type=Path, required=True,
                    help="Local trusted *_object.ckpt; preserve its encoder class/flags")
@@ -107,11 +111,31 @@ def parser():
     return p
 
 
+def resolve_protocol(a):
+    tuned = a.protocol == "table9"
+    if a.model_family is None:
+        a.model_family = "controlled" if tuned else "full"
+    if tuned and (a.task not in ("cube", "pusht") or a.model_family != "controlled"):
+        raise SystemExit("Table 9 requires a controlled Cube or PushT checkpoint.")
+    a.validation_reduction = a.validation_reduction or ("legacy" if tuned else "sample")
+    a.controller = dict(epochs=300, hidden_dim=1024, layers=4, seed=42,
+                        max_horizon=TASKS[a.task][2], goal_offset=25, budget=50,
+                        trials=50 if a.task == "puzzle3x3" else 100)
+    a.banks = TASKS[a.task][3]
+    if tuned:
+        a.controller = json.loads((ROOT / "configs/table9.json").read_text())["controller"]
+        a.banks = (a.controller.pop("bank"),)
+    return a
+
+
 def plan(a):
     checkpoint = a.checkpoint.expanduser().resolve()
     data = a.data_root.expanduser().resolve()
     work = a.output.expanduser().resolve()
-    rel_h5, action_dim, horizon, banks = TASKS[a.task]
+    rel_h5, action_dim, _, _ = TASKS[a.task]
+    config = a.controller
+    horizon = config["max_horizon"]
+    ensemble = a.task == "pusht" and a.protocol == "main"
     py = sys.executable
     commands = []
     if a.stage in ("extract", "all"):
@@ -123,7 +147,7 @@ def plan(a):
             commands.append(("feature_stride", [py, str(EVAL / "ensure_tworoom_stride.py"),
                 str(work / "z.npz"), str(data / rel_h5)]))
     if a.stage in ("train", "all"):
-        if a.task == "pusht":
+        if ensemble:
             command = [py, "-u", str(EVAL / "train_single.py"), "--embeddings", str(work / "z.npz"),
                 "--output", str(work / "idm.pt"), "--max-goal-horizon", "25", "--seed", "42",
                 "--device", "cuda:0", "--embedding-normalization", "none"]
@@ -131,16 +155,19 @@ def plan(a):
             command = [py, "-u", str(EVAL / "train_gcidm_planner.py"), "train",
                 "--embeddings", str(work / "z.npz"), "--output", str(work / "idm.pt"),
                 "--embed-dim", "192", "--action-dim", str(action_dim), "--frameskip", "3",
-                "--hidden-dim", "1024", "--n-layers", "4", "--epochs", "300",
-                "--batch-size", "8192", "--lr", "3e-4", "--seed", "42",
+                "--hidden-dim", str(config["hidden_dim"]), "--n-layers", str(config["layers"]),
+                "--epochs", str(config["epochs"]), "--batch-size", "8192", "--lr", "3e-4",
+                "--seed", str(config["seed"]),
                 "--feature-mode", "concat", "--train-split", "1.0", "--split-seed", "42",
                 "--max-goal-horizon", str(horizon), "--embedding-normalization", "none", "--device", "cuda:0"]
+        command.extend(["--validation-reduction", a.validation_reduction])
         commands.append(("train", command))
     if a.stage in ("rollout", "all"):
-        for bank in banks:
-            common = ["--num-eval", "100", "--goal-offset", "25", "--eval-budget", "50",
+        for bank in a.banks:
+            common = ["--num-eval", str(config["trials"]), "--goal-offset", str(config["goal_offset"]),
+                      "--eval-budget", str(config["budget"]),
                       "--seed", str(bank), "--device", "cuda:0"]
-            if a.task == "pusht":
+            if ensemble:
                 command = [py, "-u", str(EVAL / "eval_gcidm_ensemble.py"),
                     "--checkpoint", str(checkpoint), "--idms", str(work / "idm.pt"),
                     "--aggregate", "mean", "--temporal", "none", "--horizon-mode", "goal",
@@ -163,7 +190,7 @@ def plan(a):
 
 
 def main():
-    a = parser().parse_args()
+    a = resolve_protocol(parser().parse_args())
     if a.feature_stride is None:
         a.feature_stride = 4 if a.model_family == "controlled" and a.task == "tworoom" else 1
     if a.gpu < 0:
@@ -194,9 +221,10 @@ def main():
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             versions[name] = None
-    manifest = dict(schema_version=2, task=a.task, model_family=a.model_family, checkpoint=str(checkpoint), checkpoint_sha256=sha256(checkpoint),
-                    data_root=str(data), feature_stride=a.feature_stride, controller_seed=42,
-                    controller_epochs=300, rollout_banks=list(TASKS[a.task][3]),
+    manifest = dict(schema_version=3, protocol=a.protocol, validation_reduction=a.validation_reduction,
+                    task=a.task, model_family=a.model_family, checkpoint=str(checkpoint), checkpoint_sha256=sha256(checkpoint),
+                    data_root=str(data), feature_stride=a.feature_stride, controller_seed=a.controller["seed"],
+                    controller_epochs=a.controller["epochs"], rollout_banks=list(a.banks),
                     dataset_file_identity=[file_identity(path) for path in required],
                     dataset_identity_scope="resolved path, byte size and modification time; not a content hash",
                     source_sha256=source_identity(), dependency_versions=versions,
@@ -243,12 +271,14 @@ def main():
                 raise SystemExit("Controller fitting has not completed; refusing a partial checkpoint.")
             verify_artifacts(work, status, "train")
             history = json.loads((work / "idm_history.json").read_text())
-            if len(history["train_loss"]) != 300 or len(history["val_loss"]) != 300:
-                raise SystemExit("Controller history does not contain the required 300 epochs.")
+            if (history.get("validation_reduction") != a.validation_reduction or
+                    history["val_loss"] != history["val_loss_" + a.validation_reduction] or
+                    any(len(history[k]) != a.controller["epochs"] for k in ("train_loss", "val_loss"))):
+                raise SystemExit("Controller history differs from the requested validation protocol.")
         # Recomputing any stage invalidates the previous score.
         (work / "summary.json").unlink(missing_ok=True)
         if name in ("extract", "train"):
-            for bank in TASKS[a.task][3]:
+            for bank in a.banks:
                 (work / f"bank{bank}.json").unlink(missing_ok=True)
         elif name.startswith("rollout_"):
             (work / (name.removeprefix("rollout_") + ".json")).unlink(missing_ok=True)
@@ -285,14 +315,16 @@ def main():
         print(f"Completed {name}: {log_path}", flush=True)
     if a.stage in ("rollout", "all"):
         scores = []
-        for bank in TASKS[a.task][3]:
+        for bank in a.banks:
             verify_artifacts(work, status, f"rollout_bank{bank}")
             scores.append(bank_success_percent(work, a.task, bank))
         summary = dict(task=a.task, run_manifest_sha256=sha256(manifest_path),
                        checkpoint_sha256=manifest["checkpoint_sha256"], controller_sha256=sha256(work / "idm.pt"),
                        success_percent=sum(scores) / len(scores),
-                       rollout_banks=list(TASKS[a.task][3]), bank_success_percent=scores,
-                       encoder_runs=1, controller_seeds=[42])
+                       protocol=a.protocol, validation_reduction=a.validation_reduction,
+                       best_controller_epoch=history["best_epoch"],
+                       rollout_banks=list(a.banks), bank_success_percent=scores,
+                       encoder_runs=1, controller_seeds=[a.controller["seed"]])
         write_json(work / "summary.json", summary)
         print(json.dumps(summary, indent=2))
 

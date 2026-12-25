@@ -245,16 +245,19 @@ The official and controlled experiments have separate recipes:
 | Protocol | Models | Encoder seeds | GPUs | Global batch | LR | Schedule horizon |
 |---|---|---|---:|---:|---:|---:|
 | Official | Original LeWM | 3072 by default | 1 | 128 | 5e-5 | 100 epochs |
-| Controlled | Reference LeWM / LeWM+MoDA | 78101, 78102, 78103 | 8 | 896 | 2e-4 (`--lr 3.5e-4` in the tuned-learning-rate comparison) | 100 epochs |
+| Controlled | Reference LeWM / LeWM+MoDA | 78101, 78102, 78103 | 8 | 896 | 2e-4 | 100 epochs |
+| Table 9 Cube | Reference LeWM / LeWM+MoDA | 60105, 60106, 60107 | 7 | 896 | 3.5e-4 | 100 epochs |
+| Table 9 PushT | Reference LeWM / LeWM+MoDA | 76104, 76105, 76106 | 8 | 896 | 3.5e-4 | 100 epochs |
 
-The controlled pair uses weight decay 1e-3 and 16 warmup updates. Its
+The standard controlled pair uses weight decay 1e-3 and 16 warmup updates. Its
 `lewm_moda` arm adds cross-depth access, per-head Q/K RMSNorm and RoPE
 to the standard LeWM block. See [the comparison settings](rewm/docs/training_core.md).
 
-The tuned PushT comparison uses one bank of 100 rollouts (seed 42) for each
-encoder seed and checkpoint. The main PushT evaluator averages three banks.
-The `--lr` option changes the learning rate alone. Reproducing the tuned
-comparison also requires its optimizer, warmup and checkpoint schedule.
+Use `--protocol table9` in both `train_comparison.py` and `evaluate.py` for
+the [tuned Cube and PushT comparison](rewm/docs/table9.md). The preset sets
+8 warmup updates, AdamW betas (0.9, 0.98), task-specific weight decay and
+checkpoint grids, and a single 100-rollout bank (seed 42). The standard
+controlled `--lr` option changes only the learning rate.
 
 Preview an official-recipe run stopped at update 512:
 
@@ -291,7 +294,7 @@ The evaluator freezes one encoder checkpoint, extracts features, fits a GC-IDM
 controller, and runs the task's rollout protocol:
 
 ```bash
-python scripts/evaluate.py --task reacher --model-family full \
+python scripts/evaluate.py --task reacher --model-family full --validation-reduction legacy \
   --checkpoint ../runs/reacher_full/lewm_full_ablation_step_8_object.ckpt \
   --data-root /path/to/data --output ../outputs/reacher_full_step8 --gpu 0
 ```
@@ -310,15 +313,21 @@ Controlled TwoRoom uses global feature stride 4; Full and official TwoRoom use
 all frames. Both controlled arms must use the same setting:
 
 ```bash
-python scripts/evaluate.py --task tworoom --model-family controlled \
+python scripts/evaluate.py --task tworoom --model-family controlled --validation-reduction legacy \
   --feature-stride 4 --checkpoint /path/to/controlled_step512_object.ckpt \
   --data-root /path/to/data --output ../outputs/tworoom_controlled_step512 --gpu 0
 ```
 
 Controllers train for 300 epochs with seed 42 and are selected by validation
-action MSE. Reacher, TwoRoom and Cube use 100 rollouts with bank seed 42; Puzzle
-uses 50. PushT uses three banks of 100 rollouts, with seeds 42, 93111 and 93112.
-These three banks evaluate one encoder/controller, not three encoder seeds.
+action MSE. New main-protocol fits pool errors across all validation samples.
+**To reproduce the paper**, pass `--validation-reduction legacy` at every
+evaluation stage to average batch MSEs equally. The Table 9 preset already
+uses this historical rule. Both scores are logged. See the
+[selection check](rewm/docs/evaluation.md#controller-selection) for comparing epochs.
+
+In the main evaluation, Reacher, TwoRoom and Cube use 100 rollouts with bank
+seed 42. Puzzle uses 50. PushT uses three banks of 100 rollouts, with seeds
+42, 93111 and 93112. All three evaluate the same encoder and controller.
 
 Outputs include `z.npz`, `idm.pt`, `idm_history.json`, stage logs,
 `run_manifest.json`, `stage_status.json`, `summary.json`, and one

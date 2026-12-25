@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 
 import numpy as np
@@ -19,6 +20,22 @@ from torch.utils.data import DataLoader, random_split
 
 from gcidm.model import GoalConditionedIDM, IDMConfig, NormalizedGoalConditionedIDM
 from gcidm.dataset import EmbeddingTripleDataset, extract_embeddings
+
+
+def validation_metrics(predictions, targets, batch_losses):
+    """Pool all validation rows for each action dimension, keeping the historical score."""
+    if not batch_losses or len(predictions) != len(batch_losses) or len(targets) != len(batch_losses):
+        raise ValueError("Expected a nonempty validation set with matching batches")
+    if any(p.shape != y.shape or y.numel() == 0 for p, y in zip(predictions, targets)):
+        raise ValueError("Invalid validation prediction or target shape")
+    # The last batch may be smaller. Every action element contributes once.
+    errors = torch.cat(predictions, dim=0) - torch.cat(targets, dim=0)
+    per_dim = errors.square().mean(dim=0, dtype=torch.float64).tolist()
+    sample = math.fsum(per_dim) / len(per_dim)
+    legacy = float(np.mean(batch_losses))
+    if not (math.isfinite(sample) and math.isfinite(legacy)):
+        raise ValueError("Non-finite validation MSE")
+    return {"sample": sample, "legacy": legacy}, per_dim
 
 
 def train_idm(
@@ -46,7 +63,10 @@ def train_idm(
     embedding_normalization: str = "none",
     normalization_eps: float = 1e-6,
     embedding_scale: float = 1.0,
+    validation_reduction: str = "sample",
 ) -> dict:
+    if validation_reduction not in ("sample", "legacy") or epochs <= 0:
+        raise ValueError("Expected sample or legacy validation and a positive epoch count")
     torch.manual_seed(seed)
     np.random.seed(seed)
 
@@ -69,6 +89,8 @@ def train_idm(
     )
     n_val = int(len(dataset) * val_split)
     n_train = len(dataset) - n_val
+    if n_val < 1 or n_train < 1:
+        raise ValueError("Controller training and validation each require at least one sample")
     train_set, val_set = random_split(
         dataset, [n_train, n_val], generator=torch.Generator().manual_seed(seed),
     )
@@ -102,7 +124,9 @@ def train_idm(
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs, eta_min=lr / 100)
 
     best_val_loss = float("inf")
-    history = {"train_loss": [], "val_loss": [], "val_mse_per_dim": []}
+    history = {"train_loss": [], "val_loss": [], "val_mse_per_dim": [],
+               "val_loss_sample": [], "val_loss_legacy": [],
+               "validation_reduction": validation_reduction, "validation_samples": n_val}
 
     for epoch in range(epochs):
         model.train()
@@ -146,19 +170,20 @@ def train_idm(
                 all_preds.append(pred.cpu())
                 all_targets.append(action.cpu())
 
-        train_loss = np.mean(train_losses)
-        val_loss = np.mean(val_losses)
-
-        preds_cat = torch.cat(all_preds, dim=0)
-        targets_cat = torch.cat(all_targets, dim=0)
-        per_dim_mse = ((preds_cat - targets_cat) ** 2).mean(dim=0).tolist()
-
+        train_loss = float(np.mean(train_losses))
+        if not math.isfinite(train_loss):
+            raise ValueError(f"Non-finite training MSE at epoch {epoch + 1}")
+        metrics, per_dim_mse = validation_metrics(all_preds, all_targets, val_losses)
+        val_loss = metrics[validation_reduction]
+        for key, value in metrics.items():
+            history[f"val_loss_{key}"].append(value)
         history["train_loss"].append(train_loss)
         history["val_loss"].append(val_loss)
         history["val_mse_per_dim"].append(per_dim_mse)
 
         if val_loss < best_val_loss:
             best_val_loss = val_loss
+            history["best_epoch"] = epoch + 1
             os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
             torch.save({
                 "model_state_dict": model.state_dict(),
@@ -166,6 +191,9 @@ def train_idm(
                 "mode": "goal_conditioned",
                 "epoch": epoch,
                 "val_loss": val_loss,
+                "validation_reduction": validation_reduction,
+                "val_loss_sample": metrics["sample"],
+                "val_loss_legacy": metrics["legacy"],
                 "train_split": train_split,
                 "split_seed": split_seed,
                 "held_out_episodes": dataset.held_out_episodes,
@@ -186,6 +214,9 @@ def train_idm(
                 "mode": "goal_conditioned",
                 "epoch": epoch,
                 "val_loss": val_loss,
+                "validation_reduction": validation_reduction,
+                "val_loss_sample": metrics["sample"],
+                "val_loss_legacy": metrics["legacy"],
                 "train_split": train_split,
                 "split_seed": split_seed,
                 "held_out_episodes": dataset.held_out_episodes,
@@ -333,6 +364,8 @@ def main():
     p_train.add_argument("--epochs", type=int, default=200)
     p_train.add_argument("--seed", type=int, default=42)
     p_train.add_argument("--device", default="cuda:0")
+    p_train.add_argument("--validation-reduction", choices=("sample", "legacy"), default="sample",
+                         help="Use pooled action MSE or replay the historical mean of batch MSEs.")
     p_train.add_argument("--feature-mode", default="concat", choices=["concat", "diff_abs"])
     p_train.add_argument("--save-every", type=int, default=0,
                          help="If >0, save a per-epoch IDM ckpt every K epochs (for epoch->success curve)")
@@ -373,6 +406,7 @@ def main():
             embedding_normalization=args.embedding_normalization,
             normalization_eps=args.normalization_eps,
             embedding_scale=args.embedding_scale,
+            validation_reduction=args.validation_reduction,
         )
     else:
         parser.print_help()

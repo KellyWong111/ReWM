@@ -44,11 +44,11 @@ differ on the other four tasks.
 
 The controlled LeWM/LeWM+MoDA pair uses global batch 896, LR 2e-4, weight decay
 1e-3, 16 warmup updates and a 100-epoch scheduler horizon. The default seed is
-78101; repeated runs explicitly pass the corresponding paired seed. The tuned
-comparison in the paper appendix uses learning rate 3.5e-4 for both controlled
-arms on PushT and Cube. Passing `--lr 3.5e-4` alone retains the default
-optimizer settings, warmup and budget. The tuned runs use eight warmup
-updates and AdamW betas (0.9, 0.98). Complete MoDA and RoPE are inserted
+78101. Pass the corresponding paired seed for each repeat.
+Use [`--protocol table9`](table9.md) for the tuned Cube and PushT runs.
+It sets LR 3.5e-4, eight warmup updates, AdamW betas (0.9, 0.98), the task's
+weight decay and budgets, and one shared rollout bank. The controlled
+`--lr` flag alone retains the default optimizer settings, warmup and budget. Complete MoDA and RoPE are inserted
 into the standard LeWM block. Full component arms and mean/concatenation
 readouts are defined in [experiment_map.md](experiment_map.md).
 
@@ -60,6 +60,8 @@ one controller.
 
 ## Evaluation and diagnostics
 
+To replay reported controller selection, use `--validation-reduction legacy`
+(default for Table 9). New main-protocol fits use pooled sample MSE.
 GC-IDM uses a random 90/10 split of eligible frame-pair indices for validation.
 Control start/goal states come from the prepared task dataset, with no extra
 episode holdout. Full TwoRoom uses all frames; controlled TwoRoom uses global

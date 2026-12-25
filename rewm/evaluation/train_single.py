@@ -21,6 +21,7 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--weight-decay", type=float, default=1e-4)
 
+    parser.add_argument("--validation-reduction", choices=("sample", "legacy"), default="sample")
     parser.add_argument("--embedding-normalization", default="none", choices=["none","rms","zscore"])
     args = parser.parse_args()
 
@@ -40,6 +41,7 @@ def main() -> None:
         "batch_size": 8192,
         "epochs": 300,
         "val_split": 0.1,
+        "validation_reduction": args.validation_reduction,
         "seed": args.seed,
         "feature_mode": "concat",
         "embedding_normalization": args.embedding_normalization,
@@ -62,6 +64,7 @@ def main() -> None:
         batch_size=locked["batch_size"],
         epochs=locked["epochs"],
         val_split=locked["val_split"],
+        validation_reduction=locked["validation_reduction"],
         seed=locked["seed"],
         device=args.device,
         feature_mode=locked["feature_mode"],

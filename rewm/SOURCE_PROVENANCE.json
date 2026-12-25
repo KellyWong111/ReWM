@@ -238,9 +238,9 @@
       "source_group": "controlled_and_official_snapshot",
       "source_file": "train_dense.py",
       "source_sha256": "49af28bef4201732eeee244b5de00325e5c14dfb398228d9b0dff5bc01a55aa0",
-      "release_sha256": "e9a807c782fbc297a6d0e4a8f3443f2247b0dca4e40f64864af3b9c1cfb59657",
+      "release_sha256": "64fe134d258e551e896f32bd5ce69bb7a700c7467bc46e1b96b435e82cd0acf0",
       "relationship": "adapted",
-      "adaptation_note": "Removed an unused step grid and added a batch-size assertion matching the recorded manifest; checkpoint, manifest and budget hooks unchanged."
+      "adaptation_note": "Support both paired batch layouts, the tuned checkpoint grid and schedule checks. Record the optimizer and realized batch size. Preserve the unused frozen tensor in Table 9 checkpoints."
     },
     {
       "file": "controlled/upstream_manifest.json",
@@ -383,16 +383,18 @@
       "source_group": "control_evaluation_snapshot",
       "source_file": "train_gcidm_planner.py",
       "source_sha256": "88dc9a1c4effdbc89a1c04cff8f7823c32bf82d12a4b8123a7773b905db1d5bd",
-      "release_sha256": "8a89484ed912b6977980c1b5b5fd98027695aeeb3d15b9c5a6fc77aa9958b521",
-      "relationship": "adapted"
+      "release_sha256": "26374d0e71bc283c7bf4338515a7a7476197a8b19ed721e4c4e3cf10648bdc9f",
+      "relationship": "adapted",
+      "adaptation_note": "Compute validation MSE over all samples and retain the historical batch average for replay. Record both metrics, the selection rule and the best epoch. Reject empty or non-finite validation results."
     },
     {
       "file": "evaluation/train_single.py",
       "source_group": "control_evaluation_snapshot",
       "source_file": "train_single.py",
       "source_sha256": "1e26742f4ae52382b724f0e10f4c28d0d1ce53fbd4616fc1e739b0477e30e2c5",
-      "release_sha256": "7b847fbbc6a2cd926e07483d32b825c6789a7c638e73e9b7dfef8e4207bdc6c7",
-      "relationship": "byte_identical"
+      "release_sha256": "6281e6983c064b3c8d301ef8e85d6766066acfc5c2247b3e3d9766f701a2f9de",
+      "relationship": "adapted",
+      "adaptation_note": "Forward and record the selection rule for PushT controller fits."
     },
     {
       "file": "scripts/prepare_puzzle_data.py",

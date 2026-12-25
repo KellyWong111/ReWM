@@ -28,12 +28,40 @@ convert an arbitrary raw benchmark dataset into the paper's HDF5 dataset.
 Environment evaluation additionally reads task state columns through
 `stable_worldmodel.data.HDF5Dataset`; these columns must be preserved.
 
+## Controller selection
+
+In the main protocol, new fits use `--validation-reduction sample` by default.
+For each action dimension we average squared error over all validation samples,
+then average over dimensions. This gives a short final batch its actual size
+in the pooled mean. The training objective and goal sampling are unchanged.
+
+For the paper use **`--validation-reduction legacy`**. The reported controller
+fits selected the lowest unweighted mean of validation batch MSEs. This choice
+can change the selected epoch when the last batch is small. The
+[Table 9 preset](table9.md) defaults to legacy. Use the same options at every
+stage and a separate directory for each comparison.
+
+Each fit records `val_loss_sample` and `val_loss_legacy` in `idm_history.json`.
+The chosen `validation_reduction` controls `val_loss` and checkpoint selection.
+The history and summary use one-based epochs. The original checkpoint field
+`epoch` remains zero-based. Ties retain the earliest minimum.
+
+```bash
+python -B scripts/compare_validation.py /path/to/idm_history.json
+```
+
+The checker also accepts earlier histories with `val_loss` and
+`val_mse_per_dim`. For those files it estimates the pooled score from the
+stored per-dimension values, subject to their rounding. A change in the
+minimum identifies an epoch to reevaluate. Its rollout success requires
+the corresponding weights and an evaluation on the same bank.
+
 ## Run the Full evaluation protocol
 
 From the archive root, using the installed environment:
 
 ```bash
-python scripts/evaluate.py --task reacher \
+python scripts/evaluate.py --task reacher --validation-reduction legacy \
   --checkpoint /path/to/step8_object.ckpt \
   --data-root /path/to/data --output ../outputs/reacher/full_step8 --gpu 0
 ```
@@ -62,7 +90,7 @@ does not choose a favorable checkpoint or rollout bank. Rerunning any stage
 removes the previous summary; recomputing extraction or fitting also invalidates
 downstream stage records and removes old per-bank JSON results.
 
-### Settings retained from the experiments
+### Main evaluation settings
 
 | Setting | Reacher / TwoRoom / Cube | Puzzle | PushT |
 |---|---:|---:|---:|
@@ -89,8 +117,8 @@ dropout 0.1, gradient clipping at 1.0, and the original random 90/10 split of
 eligible frame-pair indices for validation. `train_split=1.0` means that no extra
 episode holdout is imposed by this controller script; it does **not** mean that
 there is no validation split. The saved controller is selected by lowest
-validation action MSE during its 300-epoch fit. The horizon-conditioned goal
-sampling and validation behavior are retained from the original source. Validation
+validation action MSE during its 300-epoch fit, using the
+[chosen reduction](#controller-selection). Validation
 shares episodes with controller training and samples future goals during access;
 it is not an episode-disjoint or fixed-goal validation bank. Rollout start/goal
 states are sampled from the prepared training dataset with `train_split=1.0`,

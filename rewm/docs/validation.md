@@ -46,3 +46,13 @@ provided separately; see [training_core.md](training_core.md) and [data.md](data
 Run `python scripts/verify_archive.py --strict` after extraction to check file
 hashes and detect extra files. The default mode permits generated Python bytecode
 inside `__pycache__`; all other unlisted files are rejected.
+
+## Table 9 and controller regression checks
+
+From the release root run `python -B -m unittest discover -s tests -v` in the
+installed environment. The tests preview the paired runs for both tasks,
+exercise protocol checks using temporary files, and fit small GC-IDM models
+on synthetic CPU data. A short final batch tests the two validation reductions.
+These checks do not establish whether the controller choice changes on a
+historical run. See [controller selection](evaluation.md#controller-selection)
+for the comparison using a saved history.

@@ -45,12 +45,20 @@ class DenseCheckpoints(upstream.ModelObjectCallBack):
         # Share immutable full model initialization within each seed.
         anchor=os.environ.get('CANONICAL_INIT_CHECKPOINT')
         if anchor:
-            assert hashlib.sha256(Path(anchor).read_bytes()).hexdigest()==os.environ['CANONICAL_INIT_SHA256']
+            if hashlib.sha256(Path(anchor).read_bytes()).hexdigest() != os.environ['CANONICAL_INIT_SHA256']:
+                raise ValueError("The paired initialization file changed after launch")
             reference=torch.load(anchor,map_location='cpu',weights_only=False)
             pl_module.model.load_state_dict(reference.state_dict(),strict=True)
             del reference
         self.started = time.monotonic()
         epoch_target = int(os.environ.get('TRAIN_EPOCH_TARGET','0'))
+        self.per_gpu = int(os.environ.get('TRAIN_PER_GPU', '112'))
+        if (trainer.world_size, self.per_gpu) not in ((8, 112), (7, 128)):
+            raise ValueError('Expected 8 x 112 or 7 x 128 sequences per update')
+        expected_steps = int(os.environ.get('TRAIN_STEPS_PER_EPOCH', '0'))
+        if expected_steps and (trainer.num_training_batches != expected_steps or
+                               trainer.estimated_stepping_batches != 100 * expected_steps):
+            raise ValueError(f'Check the Table 9 data split. Expected {expected_steps} steps per epoch.')
         self.screen_grid = []
         if epoch_target:
             steps_per_epoch = int(trainer.num_training_batches)
@@ -63,18 +71,23 @@ class DenseCheckpoints(upstream.ModelObjectCallBack):
         if trainer.is_global_zero:
             self.root.mkdir(parents=True, exist_ok=True)
             sched = pl_module.lr_schedulers()
-            details = dict(upstream=verify_source(), world_size=trainer.world_size, per_gpu_batch=112, effective_batch_size=896,
+            details = dict(upstream=verify_source(), protocol=os.environ.get('TRAIN_PROTOCOL', 'controlled'),
+                optimizer=type(trainer.optimizers[0]).__name__,
+                world_size=trainer.world_size, per_gpu_batch=self.per_gpu,
+                effective_batch_size=self.per_gpu * trainer.world_size,
                 estimated_stepping_batches=trainer.estimated_stepping_batches,
                 max_epochs=trainer.max_epochs, max_steps=trainer.max_steps,
                 scheduler_class=type(sched).__name__, scheduler_state=sched.state_dict(),
                 budget=self.budget, checkpoint_grid=sorted(self.grid), screen_grid=self.screen_grid, steps_per_epoch=int(trainer.num_training_batches),
                 encoder_class=type(pl_module.model.encoder).__module__+'.'+type(pl_module.model.encoder).__name__,
                 params=sum(p.numel() for p in pl_module.model.parameters()),
-                optimizer_groups=[{k:g.get(k) for k in ['lr','initial_lr','weight_decay','betas']} for g in trainer.optimizers[0].param_groups])
+                optimizer_groups=[dict(lr=g["lr"], initial_lr=g["initial_lr"], weight_decay=g["weight_decay"],
+                                       betas=list(g["betas"])) for g in trainer.optimizers[0].param_groups])
             details['intervention'] = dict(warmup_steps=int(os.environ['WARMUP_STEPS']), lr=os.environ['TRAIN_LR'], wd=os.environ['TRAIN_WD'])
-            assert sched.warmup_steps == int(os.environ['WARMUP_STEPS'])
-            assert sched.max_steps == trainer.estimated_stepping_batches
-            assert trainer.world_size == 8
+            if (sched.warmup_steps != int(os.environ["WARMUP_STEPS"]) or
+                    sched.max_steps != trainer.estimated_stepping_batches):
+                raise ValueError("The active scheduler differs from the launch protocol")
+            details["intervention"]["warmup_steps"] = sched.warmup_steps
             assert trainer.max_steps == -1, 'Short budgets must not compress scheduler'
             assert trainer.max_epochs == 100
             assert trainer.estimated_stepping_batches > self.budget
@@ -103,7 +116,7 @@ class DenseCheckpoints(upstream.ModelObjectCallBack):
                 raise RuntimeError(f'Nonfinite training loss at step {step}: {losses}')
             row = dict(step=step, lr_used=self.lr_used,
                 lr_next=[g['lr'] for g in trainer.optimizers[0].param_groups],
-                samples_seen=step*112*trainer.world_size,
+                samples_seen=step*self.per_gpu*trainer.world_size,
                 elapsed_seconds=time.monotonic()-self.started,
                 checkpoint_io_seconds=self.io_seconds, **losses)
             with (self.root/'learning_curve.jsonl').open('a') as f:
@@ -143,11 +156,17 @@ def main(cfg):
     assert arm in ARMS
     def factory(size, **kwargs):
         assert size=='tiny' and kwargs['pretrained'] is False and kwargs['use_mask_token'] is False
-        return make_encoder(arm,img_size=kwargs['image_size'],patch_size=kwargs['patch_size'])
+        encoder = make_encoder(arm, img_size=kwargs['image_size'], patch_size=kwargs['patch_size'])
+        if os.environ.get('TRAIN_PROTOCOL') == 'table9':
+            # Retain the frozen tensor from the Table 9 state dictionaries.
+            # Neither arm reads it in the forward pass.
+            logits = torch.log(torch.arange(1, 12, dtype=torch.float32) / 257.)
+            encoder.source_logits = torch.nn.Parameter(logits, requires_grad=False)
+        return encoder
     upstream.spt.backbone.utils.vit_hf=factory
     upstream.ModelObjectCallBack = DenseCheckpoints
-    # training_manifest.json records per_gpu_batch=112 (effective 896 on 8 GPUs).
-    assert int(cfg.loader.batch_size) == 112, cfg.loader.batch_size
+    if int(cfg.loader.batch_size) != int(os.environ.get('TRAIN_PER_GPU', '112')):
+        raise ValueError('Loader batch size differs from the launch protocol')
     upstream.run.__wrapped__(cfg)
 
 if __name__ == '__main__':

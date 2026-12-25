@@ -26,6 +26,11 @@ It uses its own training recipe, which differs from both Full ReWM and the
 LeWM official defaults.
 See [experiment_map.md](docs/experiment_map.md) for architecture and budget details.
 
+For the tuned Cube and PushT comparison use [the Table 9 preset](docs/table9.md).
+New main-protocol controller fits pool validation errors across samples. For
+paper replay, add `--validation-reduction legacy` to the evaluation commands.
+Table 9 selects this rule by default. See [controller selection](docs/evaluation.md#controller-selection).
+
 ## Preview and run
 
 Run these commands from this directory after installation:
@@ -64,6 +69,7 @@ GPU count and per-device batch size to reproduce each training configuration.
 
 ```text
 src/                     Complete encoder, variants, objective and training
+configs/table9.json      Paired Cube and PushT settings for Table 9
 configs/full/            Five selected task recipes and their protocol metadata
 controlled/              Controlled insertion code and original LeWM snapshot
 scripts/                 Local training, evaluation and diagnostic launchers
