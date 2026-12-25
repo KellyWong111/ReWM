@@ -15,7 +15,7 @@ Training and evaluation run locally with the supplied scripts.
 
 | Experiment | Entry point | Configuration |
 |---|---|---|
-| Complete ReWM and component ablations | `scripts/train.py` | Selected task recipe; complete MoDA is removed as one module |
+| Complete ReWM and component ablations | `scripts/train.py` | Selected task recipe with the [Table 2 attention comparison](docs/training_core.md#attention-comparison-in-table-2) |
 | Controlled standard-block comparison | `scripts/train_comparison.py --protocol controlled` | Reference LeWM and LeWM+MoDA share the controlled recipe |
 | Official-recipe LeWM baseline | `scripts/train_comparison.py --protocol official` | Original encoder and default optimizer/batch recipe |
 | Frozen-encoder control | `scripts/evaluate.py` | Explicit task, model family, checkpoint, controller and rollout protocol |

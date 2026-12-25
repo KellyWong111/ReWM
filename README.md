@@ -208,19 +208,24 @@ trace, and `TRAIN_COMPLETE.json`. Details are in
 
 ## Ablations
 
-Pass one of these names to `scripts/train.py --arm`:
+Table 2 compares the full MoDA module with vanilla self-attention over
+current-block tokens. This replacement changes cross-depth K/V access and
+per-head Q/K RMSNorm together. Both variants retain the same causal mask
+and rotary position embeddings (RoPE).
+
+Select a variant with `scripts/train.py --arm`.
 
 | Arm | Change from Full |
 |---|---|
 | `full` | Complete ReWM |
-| `full_no_moda_qknorm` | Disable cross-depth K/V and Q/K RMSNorm together, retaining RoPE |
+| `full_no_moda_qknorm` | Replace the full MoDA module with vanilla attention (Table 2) |
 | `full_abspos` | Replace RoPE with learned absolute positions |
 | `full_gelu_mlp` | Use a parameter-matched GELU FFN |
-| `full_layernorm` | Replace RMSNorm with bias-free LayerNorm |
-| `serial_multilevel_mean` | Remove MoDA and average normalized summary tokens from blocks 3/6/9/12 |
-| `serial_multilevel_concat` | Remove MoDA, concatenate those tokens, and project 768 dimensions to 192 |
+| `full_layernorm` | Replace only the block and final RMSNorm layers with bias-free LayerNorm |
+| `serial_multilevel_mean` | Use the vanilla-attention encoder and average normalized summary tokens from blocks 3/6/9/12 |
+| `serial_multilevel_concat` | Use the same encoder, concatenate those tokens, and project 768 dimensions to 192 |
 
-For a paired ablation, reuse the Full step-0 object and the same seed:
+To reproduce the [paired attention comparison](rewm/docs/training_core.md#attention-comparison-in-table-2), reuse the Full step-0 object and the same seed.
 
 ```bash
 python scripts/train.py --task reacher --arm full_no_moda_qknorm \

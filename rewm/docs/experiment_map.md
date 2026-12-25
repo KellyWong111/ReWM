@@ -6,12 +6,12 @@
 with QKNorm, RoPE, RMSNorm, and SwiGLU. Its output presents the summary token
 at index zero for the world-model interface. `configs/full/` contains the selected per-task recipes.
 
-The component arms replace one named component group at a time. The
-`full_no_moda_qknorm` arm disables the complete MoDA module. This is the
-`-MoDA` row, not a retrieval-only intervention. Mean/concat use block 3/6/9/12
-summary tokens after the existing terminal transform on this same ablated
-backbone. Concatenation adds 147,456 parameters. See the model constructors
-for exact readout operations.
+The **MoDA → vanilla attention** row in Table 2 compares `full` with
+`full_no_moda_qknorm`. This [module replacement](training_core.md#attention-comparison-in-table-2)
+changes cross-depth retrieval and per-head query and key normalization
+together. Both multi-level readouts use the vanilla-attention encoder.
+They average or concatenate normalized summary tokens from blocks 3, 6, 9,
+and 12. The concatenation projection adds 147,456 parameters.
 
 The selected Full runs demonstrate performance attained by individual runs.
 A rollout bank is a set of evaluation episodes, not a new encoder seed.

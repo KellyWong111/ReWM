@@ -32,17 +32,25 @@ Only load model-object checkpoints from a trusted source: they use Python pickle
 | Arm | Change relative to Full |
 |---|---|
 | `full` | Complete ReWM |
-| `full_no_moda_qknorm` | Disable cross-depth K/V and Q/K RMSNorm together, retaining RoPE |
+| `full_no_moda_qknorm` | Replace the full MoDA module with vanilla attention (Table 2) |
 | `full_abspos` | Replace RoPE with learned absolute positions |
 | `full_gelu_mlp` | Replace SwiGLU with a parameter-matched GELU FFN |
 | `full_layernorm` | Replace block and terminal RMSNorm with bias-free LayerNorm |
-| `serial_multilevel_mean` | Whole MoDA module removed; mean normalized summary tokens from blocks 3/6/9/12 |
-| `serial_multilevel_concat` | Whole MoDA module removed; concatenate those tokens, then project 768 to 192 |
+| `serial_multilevel_mean` | Average normalized summary tokens from blocks 3/6/9/12 of the vanilla-attention encoder |
+| `serial_multilevel_concat` | Concatenate the same tokens from the vanilla-attention encoder and project 768 dimensions to 192 |
 
-ReWM applies per-head Q/K RMSNorm before RoPE in the Full MoDA module.
-The whole-module comparison changes history access and Q/K RMSNorm together.
-It measures their joint effect. In the separate controlled ViT comparison,
-the MoDA arm also changes the positional encoding.
+## Attention comparison in Table 2
+
+The `full` and `full_no_moda_qknorm` runs compare complete attention modules.
+Full ReWM normalizes each head's queries and keys with RMSNorm before RoPE
+and retrieves keys and values from earlier blocks. Vanilla attention uses
+only current-block tokens and omits that normalization. Both runs keep the
+same causal mask and RoPE. The reported difference measures the joint effect
+of these changes.
+
+The separate `full_layernorm` run changes only the block and final normalization
+layers. It retains the full MoDA module. The controlled ViT comparison uses
+a different baseline and also changes the positional encoding.
 
 The Full encoder uses one preset for all layers. The optional `qk_norm` argument
 only checks compatibility with `use_moda`. Direct construction with
@@ -54,6 +62,8 @@ encoder and labels mixed settings as diagnostics. Inspect
 `encoder.transformer.attention_mode.name` and keep it with any exported weights.
 A bare PyTorch state dictionary does not store the attention mode.
 Run `python -B tests/test_attention_mode.py` from the `rewm` directory for CPU checks.
+
+## Parameter counts and training budgets
 
 The concatenation projection starts as four identity blocks scaled by 1/4 and adds 147,456 parameters.
 Full, the mean arm, and the parameter-matched GELU arm have 5,427,841 registered encoder parameters.
